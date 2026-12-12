@@ -1,0 +1,58 @@
+name: Python wheel smoke
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version to build and smoke-test
+        required: true
+        type: string
+      import-module:
+        description: Installed module to import
+        required: true
+        type: string
+      console-script:
+        description: Optional installed console script to run with --help
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Build and smoke-test wheel outside checkout
+        shell: bash
+        env:
+          IMPORT_MODULE: ${{ inputs.import-module }}
+          CONSOLE_SCRIPT: ${{ inputs.console-script }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "${RUNNER_TEMP}/wheel-smoke.XXXXXX")"
+          python -m pip wheel --no-deps --wheel-dir "$work/dist" .
+          shopt -s nullglob
+          wheels=("$work"/dist/*.whl)
+          if [[ ${#wheels[@]} != 1 ]]; then
+            echo "Expected exactly one wheel, found ${#wheels[@]}" >&2
+            exit 1
+          fi
+          python -m venv "$work/venv"
+          "$work/venv/bin/python" -m pip install "${wheels[0]}"
+          cd "$work"
+          "$work/venv/bin/python" -I -c 'import importlib, sys; importlib.import_module(sys.argv[1])' "$IMPORT_MODULE"
+          if [[ -n "$CONSOLE_SCRIPT" ]]; then
+            if [[ ! "$CONSOLE_SCRIPT" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]; then
+              echo "Expected a console script name, not a path" >&2
+              exit 1
+            fi
+            env -u PYTHONPATH "$work/venv/bin/$CONSOLE_SCRIPT" --help
+          fi
